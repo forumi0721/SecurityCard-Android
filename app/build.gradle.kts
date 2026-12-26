@@ -121,3 +121,14 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.biometric)
 }
+
+// Hilt 2.61 bundles a metadata reader older than Kotlin 2.5.
+configurations.configureEach {
+    if (name.startsWith("hiltAnnotationProcessor")) {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
+                useVersion(libs.versions.kotlin.get())
+            }
+        }
+    }
+}

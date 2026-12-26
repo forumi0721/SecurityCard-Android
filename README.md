@@ -37,6 +37,8 @@ git clone https://github.com/forumi0721/SecurityCard-Android.git
 
 로컬 debug APK는 `./build.sh debug`, 서명된 release APK는 `./build.sh release`로 빌드합니다. Release 서명 정보는 로컬 `~/.bin/KeyStore/`에서 읽습니다. GitHub Actions는 별도 workflow에서 빌드합니다.
 
+Hilt 2.61의 기본 메타데이터 판독기는 Kotlin 2.5 메타데이터를 지원하지 않으므로 Hilt annotation processor의 `kotlin-metadata-jvm`을 Kotlin 버전에 맞춥니다. Hilt가 자체적으로 지원하면 이 예외를 제거합니다.
+
 ## 📱 주요 화면 안내
 
 - **메인 화면:** 등록된 카드 목록을 확인하고 우측 상단 메뉴(⋮)를 통해 카드를 추가하거나 목록 순서를 정렬할 수 있습니다.
