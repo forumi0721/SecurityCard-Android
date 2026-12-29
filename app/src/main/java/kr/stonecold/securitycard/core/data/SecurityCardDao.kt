@@ -19,6 +19,9 @@ interface SecurityCardDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(card: SecurityCardEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(cards: List<SecurityCardEntity>)
+
     @Update
     suspend fun update(card: SecurityCardEntity)
 

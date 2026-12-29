@@ -22,6 +22,7 @@ import kr.stonecold.securitycard.core.data.SecurityCardEntity
 import kr.stonecold.securitycard.core.data.PlainSecurityCard
 import kr.stonecold.securitycard.core.data.AccountInfo
 import kr.stonecold.securitycard.core.security.CryptoManager
+import kr.stonecold.securitycard.core.security.BackupEncryption
 import javax.inject.Inject
 
 sealed interface MainScreenUiState {
@@ -44,25 +45,17 @@ class MainScreenViewModel @Inject constructor(
             .catch { emit(MainScreenUiState.Error(it)) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainScreenUiState.Loading)
 
-    fun exportData(context: Context, uri: Uri) {
+    fun exportData(context: Context, uri: Uri, password: String) {
         viewModelScope.launch {
             try {
                 val list = securityCardDao.getAll().first()
                 val plainList = list.map { entity ->
                     val decryptedCellsJson = cryptoManager.decrypt(entity.encryptedCells)
-                    val decodedCodes = try {
-                        Json.decodeFromString<List<String>>(decryptedCellsJson)
-                    } catch (e: Exception) {
-                        List(entity.rowCount) { "" }
-                    }
+                    val decodedCodes = Json.decodeFromString<List<String>>(decryptedCellsJson)
                     val decryptedAccountsJson = cryptoManager.decrypt(entity.encryptedAccounts)
-                    val decodedAccounts = try {
-                        if (decryptedAccountsJson.isNotEmpty()) {
-                            Json.decodeFromString<List<AccountInfo>>(decryptedAccountsJson)
-                        } else emptyList()
-                    } catch (e: Exception) {
-                        emptyList()
-                    }
+                    val decodedAccounts = if (decryptedAccountsJson.isNotEmpty()) {
+                        Json.decodeFromString<List<AccountInfo>>(decryptedAccountsJson)
+                    } else emptyList()
                     PlainSecurityCard(
                         name = cryptoManager.decrypt(entity.name),
                         cardNumber = cryptoManager.decrypt(entity.cardNumber),
@@ -78,9 +71,10 @@ class MainScreenViewModel @Inject constructor(
                 }
                 val plainJson = Json.encodeToString(plainList)
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use {
-                        it.write(plainJson.toByteArray(Charsets.UTF_8))
-                    }
+                    val passwordChars = password.toCharArray()
+                    val encrypted = try { BackupEncryption.encrypt(plainJson, passwordChars) } finally { passwordChars.fill('\u0000') }
+                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("파일을 열 수 없습니다.")
+                    stream.use { it.write(encrypted.toByteArray(Charsets.UTF_8)) }
                 }
                 Toast.makeText(context, "데이터를 성공적으로 내보냈습니다.", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
@@ -90,20 +84,32 @@ class MainScreenViewModel @Inject constructor(
         }
     }
 
-    fun importData(context: Context, uri: Uri) {
+    fun importData(context: Context, uri: Uri, password: String) {
         viewModelScope.launch {
             try {
                 val plainJson = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use {
-                        it.readBytes().toString(Charsets.UTF_8)
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= 8 * 1024 * 1024)
+                            output.write(buffer, 0, count)
+                        }
+                        output.toString(Charsets.UTF_8.name())
                     }
                 }
                 if (plainJson != null) {
+                    val content = if (BackupEncryption.isEncrypted(plainJson)) {
+                        val chars = password.toCharArray()
+                        try { withContext(Dispatchers.IO) { BackupEncryption.decrypt(plainJson, chars) } } finally { chars.fill('\u0000') }
+                    } else plainJson
                     val list = try {
-                        Json.decodeFromString<List<PlainSecurityCard>>(plainJson)
+                        Json.decodeFromString<List<PlainSecurityCard>>(content)
                     } catch (e: Exception) {
                         // Fallback for encrypted legacy format if needed
-                        val json = cryptoManager.decrypt(plainJson)
+                        val json = cryptoManager.decrypt(content)
                         val legacyList = Json.decodeFromString<List<SecurityCardEntity>>(json)
                         legacyList.map { entity ->
                             val decryptedCellsJson = cryptoManager.decrypt(entity.encryptedCells)
@@ -134,10 +140,10 @@ class MainScreenViewModel @Inject constructor(
                             )
                         }
                     }
-                    for (item in list) {
+                    val entities = list.map { item ->
                         val encryptedCells = cryptoManager.encrypt(Json.encodeToString(item.codes))
                         val encryptedAccounts = cryptoManager.encrypt(Json.encodeToString(item.accounts))
-                        val entity = SecurityCardEntity(
+                        SecurityCardEntity(
                             id = 0,
                             name = cryptoManager.encrypt(item.name),
                             cardNumber = cryptoManager.encrypt(item.cardNumber),
@@ -150,15 +156,15 @@ class MainScreenViewModel @Inject constructor(
                             encryptedAccounts = encryptedAccounts,
                             displayOrder = item.displayOrder
                         )
-                        securityCardDao.insert(entity)
                     }
+                    securityCardDao.insertAll(entities)
                     Toast.makeText(context, "데이터를 성공적으로 가져왔습니다.", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(context, "파일을 읽을 수 없습니다.", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                Toast.makeText(context, "가져오기 실패: 올바른 파일이 아닙니다.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "가져오기 실패: 파일 또는 비밀번호를 확인하세요.", Toast.LENGTH_SHORT).show()
             }
         }
     }

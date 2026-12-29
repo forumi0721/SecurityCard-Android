@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,17 +41,44 @@ fun MainScreen(
     var sortMode by remember { mutableStateOf(false) }
     var sortedList by remember { mutableStateOf<List<SecurityCardEntity>>(emptyList()) }
     val context = LocalContext.current
+    var backupAction by remember { mutableStateOf<String?>(null) }
+    val password = remember { TextFieldState() }
+    val confirmation = remember { TextFieldState() }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            viewModel.exportData(context, uri)
+            viewModel.exportData(context, uri, password.text.toString())
         }
+        password.setTextAndPlaceCursorAtEnd("")
+        confirmation.setTextAndPlaceCursorAtEnd("")
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            viewModel.importData(context, uri)
+            viewModel.importData(context, uri, password.text.toString())
         }
+        password.setTextAndPlaceCursorAtEnd("")
+        confirmation.setTextAndPlaceCursorAtEnd("")
+    }
+
+    if (backupAction != null) {
+        val exporting = backupAction == "export"
+        AlertDialog(
+            onDismissRequest = { backupAction = null; password.setTextAndPlaceCursorAtEnd(""); confirmation.setTextAndPlaceCursorAtEnd("") },
+            title = { Text(if (exporting) "백업 비밀번호" else "복원 비밀번호") },
+            text = {
+                Column {
+                    Text(if (exporting) "8자 이상 입력하세요. 다른 기기에서 복원할 때 이 비밀번호가 필요합니다." else "암호화된 백업의 비밀번호를 입력하세요. 기존 평문 백업은 비워 두세요.")
+                    OutlinedSecureTextField(state = password, label = { Text("비밀번호") })
+                    if (exporting) OutlinedSecureTextField(state = confirmation, label = { Text("비밀번호 확인") })
+                }
+            },
+            confirmButton = { TextButton(enabled = !exporting || (password.text.length >= 8 && password.text.toString() == confirmation.text.toString()), onClick = {
+                backupAction = null
+                if (exporting) exportLauncher.launch("security_cards.json") else importLauncher.launch(arrayOf("application/json", "*/*"))
+            }) { Text("계속") } },
+            dismissButton = { TextButton(onClick = { backupAction = null; password.setTextAndPlaceCursorAtEnd(""); confirmation.setTextAndPlaceCursorAtEnd("") }) { Text("취소") } },
+        )
     }
 
     Scaffold(
@@ -104,14 +133,14 @@ fun MainScreen(
                                     text = { Text("내보내기 (Export)") },
                                     onClick = {
                                         showMenu = false
-                                        exportLauncher.launch("security_cards.json")
+                                        backupAction = "export"
                                     }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("가져오기 (Import)") },
                                     onClick = {
                                         showMenu = false
-                                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                                        backupAction = "import"
                                     }
                                 )
                             }
